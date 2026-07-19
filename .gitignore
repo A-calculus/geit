@@ -1,0 +1,43 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*keypair*.json
+id.json
+wallet.json
+
+# Solana and Anchor generated output
+.anchor/
+target/
+test-ledger/
+**/*.rs.bk
+
+# Dependencies and package-manager state
+node_modules/
+.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+/node_modules/
+
+# Local probe output and generated evidence
+txline-result.txt
+txline-*.json
+*-test-output.json
+*.log
+supabase-raw-lockdown-test.json
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
