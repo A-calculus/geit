@@ -3,13 +3,14 @@ import { buildCanonicalScoutMarkets, fixtureIdFromScoutPoolId, SCOUT_MARKET_TEMP
 import { buildPoolAuditTrail, buildTrendWindows } from "../app/src/lib/scout-analytics";
 import { buildTrendStatus, dedupeLiveAlerts, groupMatchWinnerMarkets, matchesMarketStatus, mergeLivePulse } from "../app/src/lib/scout-consumer";
 import { buildScoutProbabilityTrend, buildScoutQuote } from "../app/src/lib/scout-quotes";
-import { buildHistoricalReplay, buildReplayCheckpoints, historyWindowForFixture, selectHistoricalFixtures } from "../app/src/lib/feed/history";
+import { buildHistoricalReplay, buildReplayCheckpoints, historyWindowForFixture, selectHistoricalFixtures, selectReplayDisplayMoments } from "../app/src/lib/feed/history";
 import { buildWarmFixtureFromEvents } from "../app/src/lib/feed/warm";
 import { buildFixtureStartEpochDays } from "../app/src/lib/feed/fixture-windows";
 import { selectPulseFixtures } from "../app/src/lib/feed/fixture-selectors";
 import type { OddsMarket } from "../app/src/lib/feed/odds";
 import { rawToColdFixture } from "../app/src/lib/feed/db-store";
 import type { RawScoreEvent } from "../app/src/lib/txline-types";
+import { GEIT_DEMO_FIXTURE_ID, getGeitDemoColdFixture, getGeitDemoOddsSnapshot, getGeitDemoRecentOdds, getGeitDemoWarmFixture, isGeitDemoFixtureId } from "../app/src/data/geit-demo-live-match";
 import { readTtlCache, writeTtlCache } from "../app/src/lib/ttl-cache";
 import { formatMatchKickoffLabel } from "../app/src/lib/time-format";
 import { resolveMarketAvailability } from "../app/src/lib/scout-availability";
@@ -288,6 +289,79 @@ describe("SCOUT stabilization", () => {
     ]);
 
     assert.deepEqual(checkpoints.map((checkpoint) => checkpoint.momentId), ["early", "late"]);
+  });
+
+  it("builds the opt-in GEIT live card fixture as a live match", () => {
+    const cold = getGeitDemoColdFixture(20 * 60_000);
+
+    assert.equal(cold.fixtureId, GEIT_DEMO_FIXTURE_ID);
+    assert.equal(cold.phase, "live");
+    assert.equal(cold.isLive, true);
+    assert.equal(isGeitDemoFixtureId(cold.fixtureId), true);
+  });
+
+  it("builds GEIT live card moments only up to the current clock", () => {
+    const warm = getGeitDemoWarmFixture(20 * 60_000);
+    const visibleMinutes = warm.liveMoments.map((moment) => Number(moment.minute));
+
+    assert.isAtLeast(warm.liveMoments.length, 1);
+    assert.isTrue(visibleMinutes.every((minute) => minute <= 28));
+    assert.include(warm.liveMoments.map((moment) => moment.type), "goal");
+    assert.notInclude(warm.liveMoments.map((moment) => moment.type), "var");
+  });
+
+  it("builds GEIT live card odds snapshots and recent trend points", () => {
+    const now = 72 * 60_000;
+    const snapshot = getGeitDemoOddsSnapshot(now);
+    const recent = getGeitDemoRecentOdds(now);
+
+    assert.equal(snapshot.fixtureId, GEIT_DEMO_FIXTURE_ID);
+    assert.isAtLeast(snapshot.markets.length, 1);
+    assert.equal(snapshot.markets[0].superOddsType, "1X2_PARTICIPANT_RESULT");
+    assert.equal(recent.length, 12);
+    assert.isTrue(recent.every((market) => market.fixtureId === undefined));
+  });
+
+  it("selects focused replay highlights without losing the current playhead", () => {
+    const moments = Array.from({ length: 12 }, (_, index) => ({
+      id: `moment-${index}`,
+      fixtureId: 1,
+      type: index === 1 || index === 9 ? "goal" as const : index === 5 ? "yellow_card" as const : "corner" as const,
+      action: "event",
+      minute: index + 1,
+      headline: `Moment ${index}`,
+      body: `Moment ${index}`,
+      shareText: `Moment ${index}`,
+      resolutionStatus: "team_only" as const,
+      raw: { seq: index + 1 },
+    }));
+
+    const selected = selectReplayDisplayMoments(moments, 7, "highlights", 5);
+
+    assert.isAtMost(selected.length, 5);
+    assert.include(selected.map((item) => item.index), 7);
+    assert.deepEqual(selected.map((item) => item.index), selected.map((item) => item.index).slice().sort((a, b) => a - b));
+  });
+
+  it("selects replay moments around the playhead and keeps full mode complete", () => {
+    const moments = Array.from({ length: 10 }, (_, index) => ({
+      id: `moment-${index}`,
+      fixtureId: 1,
+      type: "corner" as const,
+      action: "corner",
+      minute: index + 1,
+      headline: `Moment ${index}`,
+      body: `Moment ${index}`,
+      shareText: `Moment ${index}`,
+      resolutionStatus: "team_only" as const,
+      raw: { seq: index + 1 },
+    }));
+
+    const around = selectReplayDisplayMoments(moments, 5, "around_playhead", 5);
+    const full = selectReplayDisplayMoments(moments, 5, "full", 5);
+
+    assert.deepEqual(around.map((item) => item.index), [3, 4, 5, 6, 7]);
+    assert.equal(full.length, 10);
   });
 
   it("normalizes raw TxLINE fixtures into DB-backed cold fixture shape", () => {
